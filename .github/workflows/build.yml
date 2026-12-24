@@ -68,9 +68,19 @@ jobs:
                 c.getMethod("injectInputEvent", InputEvent.class, int.class).invoke(m, e, 0);
               } catch (Exception x) { android.util.Log.e("overlay", "inject", x); }
             }
+            static int scan(int code) {
+              switch (code) {
+                case 51: return 17; case 29: return 30; case 47: return 31; case 32: return 32;
+                case 59: return 42; case 62: return 57; case 31: return 46; case 46: return 19;
+                case 33: return 18; case 34: return 33; case 61: return 15;
+                case 35: return 34; case 45: return 16; case 50: return 47; case 41: return 50; case 111: return 1; case 11: return 5;
+                  case 8: return 2; case 9: return 3; case 10: return 4;
+                default: return 0;
+              }
+            }
             public void key(int action, int code) {
               long t = SystemClock.uptimeMillis();
-              inject(new KeyEvent(t, t, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 17, 0, InputDevice.SOURCE_KEYBOARD));
+              inject(new KeyEvent(t, t, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, scan(code), 0, InputDevice.SOURCE_KEYBOARD));
             }
             public void mouse(float x, float y, float dx, float dy) {
               long t = SystemClock.uptimeMillis();
@@ -134,56 +144,117 @@ jobs:
               wm.addView(v, p);
             }
 
-            void send(int action, int code) { try { input.key(action, code); } catch (Exception x) {} }
+            WindowManager wm; boolean edit, shown2; java.util.List<View> all = new java.util.ArrayList<>();
+            java.util.Set<Integer> held = new java.util.HashSet<>(); Button auto; SharedPreferences sp;
+
+            void key(int code, boolean down) {
+              if (down == held.contains(code)) return;
+              if (down) held.add(code); else held.remove(code);
+              try { input.key(down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code); } catch (Exception x) {}
+            }
+            void release() {
+              for (int c : new java.util.ArrayList<>(held)) key(c, false);
+              if (auto != null) auto.setText("AUTO");
+            }
+            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
             void show() {
               if (shown) return;
-              shown = true;
-              WindowManager wm = (WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
-              java.util.List<View> all = new java.util.ArrayList<>();
-              String[] names = {"W","A","S","D","SHIFT","SPACE","C","R","E","F","TAB","1","2","3"};
-              int[] codes = {51,29,47,32,59,62,31,46,33,34,61,8,9,10};
-              int[][] pos = {{1,2},{0,1},{1,1},{2,1},{0,2},{0,0},{1,0},{2,0},{3,0},{3,1},{4,0},{2,2},{3,2},{4,2}};
-              float k = getResources().getDisplayMetrics().density;
-              int size = (int) (52 * k);
-              for (int i = 0; i < names.length; i++) {
-                final int code = codes[i];
-                boolean right = i >= 5;
-                Button btn = button(names[i]);
-                btn.setOnTouchListener((v, e) -> {
-                  int a = e.getActionMasked();
-                  if (a == MotionEvent.ACTION_DOWN) send(KeyEvent.ACTION_DOWN, code);
-                  if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) send(KeyEvent.ACTION_UP, code);
-                  return true;
-                });
-                add(wm, btn, size, size, Gravity.BOTTOM | (right ? Gravity.RIGHT : Gravity.LEFT), pos[i][0] * size, pos[i][1] * size);
-                all.add(btn);
-              }
-              Button auto = button("AUTO");
-              final boolean[] on = {false};
-              auto.setOnClickListener(v -> {
-                on[0] = !on[0];
-                int a = on[0] ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP;
-                send(a, 59); send(a, 51);
-                auto.setText(on[0] ? "STOP" : "AUTO");
+              shown = true; edit = false; all.clear();
+              wm = (WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
+              sp = getApplicationContext().getSharedPreferences("layout", 0);
+              int L = Gravity.BOTTOM | Gravity.LEFT, R = Gravity.BOTTOM | Gravity.RIGHT, T = Gravity.TOP | Gravity.LEFT, TR = Gravity.TOP | Gravity.RIGHT;
+
+              Button joy = make("✥", 150, L, 30, 20);
+              joy.setTextSize(30);
+              joy.setOnTouchListener((v, e) -> {
+                if (edit) return drag(v, e);
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN && held.contains(51)) release();
+                boolean up = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL;
+                float x = up ? 0 : e.getX() / v.getWidth() - 0.5f, y = up ? 0 : e.getY() / v.getHeight() - 0.5f;
+                key(51, y < -0.17f); key(47, y > 0.17f); key(29, x < -0.17f); key(32, x > 0.17f);
+                return true;
               });
-              add(wm, auto, size, size, Gravity.BOTTOM | Gravity.LEFT, 2 * size, 2 * size);
-              all.add(auto);
-              Button close = button("X");
-              close.setOnClickListener(v -> {
-                if (on[0]) auto.performClick();
-                for (View x : all) wm.removeView(x);
-                wm.removeView(close);
-                shown = false;
+
+              hold("SHIFT", 59, 60, L, 30, 180);
+              auto = make("AUTO", 56, L, 100, 180);
+              auto.setOnTouchListener((v, e) -> {
+                if (edit) return drag(v, e);
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                  if (held.contains(51)) release();
+                  else { key(59, true); key(51, true); auto.setText("STOP"); }
+                }
+                return true;
               });
-              add(wm, close, size, size, Gravity.TOP | Gravity.LEFT, 0, 0);
-              toast("Откройте GeForce NOW");
+              hold("SPACE", 62, 72, R, 20, 40);
+              hold("C", 31, 60, R, 100, 20);
+              hold("R", 46, 60, R, 100, 90);
+              hold("E", 33, 56, R, 20, 125);
+              hold("F", 34, 56, R, 170, 20);
+              hold("G", 35, 50, R, 170, 90);
+              hold("Q", 45, 50, L, 200, 90);
+              hold("V", 50, 50, L, 200, 30);
+              hold("1", 8, 44, TR, 180, 40);
+              hold("2", 9, 44, TR, 130, 40);
+              hold("3", 10, 44, TR, 80, 40);
+              hold("4", 11, 44, TR, 30, 40);
+              hold("TAB", 61, 44, T, 70, 10);
+              hold("M", 41, 44, T, 120, 10);
+              hold("ESC", 111, 44, T, 170, 10);
+
+              Button gear = make("⚙", 44, T, 220, 10);
+              gear.setOnClickListener(v -> { release(); edit = !edit; gear.setText(edit ? "OK" : "⚙"); });
+              Button close = make("X", 44, T, 10, 10);
+              close.setOnClickListener(v -> { release(); for (View x : all) wm.removeView(x); shown = false; });
+              toast("⚙ настройка: тяните кнопку, тап меняет размер");
             }
 
-            Button button(String text) {
+            Button make(String name, int size, int g, int x, int y) {
               Button b = new Button(getApplicationContext());
-              b.setText(text); b.setTextSize(11); b.setPadding(0, 0, 0, 0); b.setAlpha(0.5f);
+              b.setText(name); b.setTextSize(12); b.setPadding(0, 0, 0, 0); b.setTextColor(-1);
+              android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+              bg.setShape(1); bg.setColor(0x55000000); bg.setStroke(dp(1), 0x99ffffff);
+              b.setBackground(bg);
+              String id = name.equals("✥") ? "joy" : name;
+              int side = sp.getInt(id + "s", dp(size));
+              WindowManager.LayoutParams p = new WindowManager.LayoutParams(side, side,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3);
+              p.gravity = g; p.x = sp.getInt(id + "x", dp(x)); p.y = sp.getInt(id + "y", dp(y));
+              b.setTag(id);
+              wm.addView(b, p);
+              all.add(b);
               return b;
+            }
+
+            void hold(String name, int code, int size, int g, int x, int y) {
+              make(name, size, g, x, y).setOnTouchListener((v, e) -> {
+                if (edit) return drag(v, e);
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) key(code, true);
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) key(code, false);
+                return true;
+              });
+            }
+
+            float sx, sy; int ox, oy; boolean moved;
+            boolean drag(View v, MotionEvent e) {
+              WindowManager.LayoutParams p = (WindowManager.LayoutParams) v.getLayoutParams();
+              int a = e.getActionMasked();
+              if (a == MotionEvent.ACTION_DOWN) { sx = e.getRawX(); sy = e.getRawY(); ox = p.x; oy = p.y; moved = false; }
+              float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
+              if (Math.abs(dx) + Math.abs(dy) > dp(8)) moved = true;
+              if (a == MotionEvent.ACTION_MOVE && moved) {
+                p.x = ox + (int) ((p.gravity & Gravity.RIGHT) == Gravity.RIGHT ? -dx : dx);
+                p.y = oy + (int) ((p.gravity & Gravity.BOTTOM) == Gravity.BOTTOM ? -dy : dy);
+                wm.updateViewLayout(v, p);
+              }
+              if (a == MotionEvent.ACTION_UP) {
+                if (!moved) { p.width = p.width > dp(170) ? dp(40) : p.width + dp(12); p.height = p.width; wm.updateViewLayout(v, p); }
+                String id = (String) v.getTag();
+                sp.edit().putInt(id + "x", p.x).putInt(id + "y", p.y).putInt(id + "s", p.width).apply();
+              }
+              return true;
             }
           }
           EOF
