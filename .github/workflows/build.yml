@@ -77,12 +77,12 @@ jobs:
               MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
               p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
               MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
-              c.x = x; c.y = y;
+              c.x = dx; c.y = dy;
               c.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx);
               c.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
-              inject(MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 1,
+              inject(MotionEvent.obtain(t, t, MotionEvent.ACTION_MOVE, 1,
                 new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
-                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0));
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE_RELATIVE, 0));
             }
           }
           EOF
