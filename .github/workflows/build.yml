@@ -1,0 +1,114 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: files
+        run: |
+          mkdir -p app/src/main/java/test/gfn
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'test.gfn'
+            compileSdk 34
+            defaultConfig { applicationId 'test.gfn'; minSdk 26; targetSdk 34; versionCode 1; versionName '1' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
+            <application android:label="GFN Test" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
+              <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/test/gfn/MainActivity.java <<'EOF'
+          package test.gfn;
+          import android.app.Activity;
+          import android.os.*;
+          import android.view.*;
+          import android.webkit.*;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+            WebView web; float lx, ly;
+
+            protected void onCreate(Bundle b) {
+              super.onCreate(b);
+              web = new WebView(this);
+              WebSettings s = web.getSettings();
+              s.setJavaScriptEnabled(true);
+              s.setDomStorageEnabled(true);
+              s.setMediaPlaybackRequiresUserGesture(false);
+              s.setUserAgentString("Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+              web.setWebViewClient(new WebViewClient());
+              web.setWebChromeClient(new WebChromeClient());
+              web.loadUrl("https://play.geforcenow.com");
+
+              FrameLayout root = new FrameLayout(this);
+              root.addView(web);
+
+              Button w = new Button(this);
+              w.setText("W");
+              w.setAlpha(0.6f);
+              w.setOnTouchListener((v, e) -> {
+                int a = e.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) key(KeyEvent.ACTION_DOWN);
+                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) key(KeyEvent.ACTION_UP);
+                return true;
+              });
+              root.addView(w, new FrameLayout.LayoutParams(220, 220, Gravity.BOTTOM | Gravity.LEFT));
+
+              TextView look = new TextView(this);
+              look.setText("КАМЕРА");
+              look.setGravity(Gravity.CENTER);
+              look.setBackgroundColor(0x33ffffff);
+              look.setOnTouchListener((v, e) -> {
+                if (e.getActionMasked() == MotionEvent.ACTION_MOVE) mouse(e.getX() - lx, e.getY() - ly);
+                lx = e.getX(); ly = e.getY();
+                return true;
+              });
+              root.addView(look, new FrameLayout.LayoutParams(450, 300, Gravity.BOTTOM | Gravity.RIGHT));
+              setContentView(root);
+            }
+
+            void key(int action) {
+              web.requestFocus();
+              long t = SystemClock.uptimeMillis();
+              web.dispatchKeyEvent(new KeyEvent(t, t, action, KeyEvent.KEYCODE_W, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 17));
+            }
+
+            void mouse(float dx, float dy) {
+              long t = SystemClock.uptimeMillis();
+              MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+              p.id = 0; p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+              MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+              c.x = web.getWidth() / 2f + dx; c.y = web.getHeight() / 2f + dy;
+              c.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx);
+              c.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
+              MotionEvent m = MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 1,
+                new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
+                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+              web.dispatchGenericMotionEvent(m);
+              m.recycle();
+            }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with: { name: gfn-test, path: app/build/outputs/apk/debug/app-debug.apk }
