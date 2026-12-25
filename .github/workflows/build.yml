@@ -39,7 +39,7 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="Охота на дракона">
+            <application android:label="Лира">
               <activity android:name=".MainActivity" android:exported="true"
                   android:screenOrientation="portrait"
                   android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -66,6 +66,7 @@ jobs:
                   super.onCreate(b);
                   WebView w = new WebView(this);
                   w.getSettings().setJavaScriptEnabled(true);
+                  w.getSettings().setDomStorageEnabled(true);
                   w.loadUrl("file:///android_asset/index.html");
                   setContentView(w);
               }
@@ -76,102 +77,164 @@ jobs:
           <meta charset="utf-8">
           <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
           <style>
-          body{margin:0;background:#111;color:#fff;font:18px sans-serif;text-align:center}
-          canvas{width:100%;max-width:480px}
-          button{font-size:22px;margin:4px;padding:14px;min-width:90px}
-          #msg{min-height:70px;white-space:pre-line}
+          body{margin:0;background:#14101f;color:#fff;font:15px sans-serif;text-align:center;user-select:none;-webkit-user-select:none}
+          canvas{display:block;margin:auto;max-width:100%;height:55vh;object-fit:contain}
+          button{font-size:16px;margin:3px;padding:12px;min-width:80px;background:#3b2d63;color:#fff;border:0;border-radius:10px;touch-action:none}
+          #st{padding:6px}#msg{min-height:56px;white-space:pre-line;padding:2px 8px}
           </style>
-          <div id="st"></div>
-          <canvas id="c" width="360" height="360"></canvas>
-          <div id="msg">Найдите и победите дракона!</div>
-          <div id="pad">
-          <div><button onclick="go(0,-1)">▲</button></div>
-          <button onclick="go(-1,0)">◀</button><button onclick="go(0,1)">▼</button><button onclick="go(1,0)">▶</button>
-          </div>
-          <div id="fight" hidden>
-          <button onclick="turn('a')">⚔️ Удар</button><button onclick="turn('m')">🔥 Огонь</button><button onclick="turn('h')">🧪 Зелье</button>
-          </div>
+          <div id="st"></div><canvas id="c" width="360" height="432"></canvas><div id="msg"></div><div id="ui"></div>
           <script>
-          const MAP=['##########',
-                     '#...s...C#',
-                     '#.##..##.#',
-                     '#.C#..g..#',
-                     '#..#.###.#',
-                     '#s...#C..#',
-                     '###.g#.###',
-                     '#...##.o.#',
-                     '#.o....#D#',
-                     '##########'];
-          const FOES={s:['🟢','Слизень',20,5,10],g:['👺','Гоблин',35,8,20],o:['👹','Орк',60,12,35],D:['🐉','Дракон',140,18,100]};
-          const ctx=document.getElementById('c').getContext('2d');
-          const $=id=>document.getElementById(id);
-          let map,h,foe;
-          function reset(){
-            map=MAP.map(r=>r.split(''));
-            h={x:1,y:1,lv:1,xp:0,hp:60,max:60,mp:3,pot:2,atk:10};
-            foe=null;
+          const MAPS=[
+          ['##########','#HH....HH#','#HH.F..HH#','#........#','#.E....S.#','#........>','#........#','#..~~~...#','#..~~~.HH#','#......HH#','#.C......#','##########'],
+          ['##########','#a..#...C#','#.#.#.##.#','#.#...#b.#','#.###.#..#','<....a...>','#.##.##..#','#b.#..#.##','##.#a...a#','#C...##..#','#.##..b#B#','##########'],
+          ['##########','#B..#..C.#','#...#.##.#','##.##..a.#','#b....##.#','<..##....>','#.a.#.#..#','###.#.#b.#','#C..a.##.#','#.####...#','#b.......#','##########'],
+          ['##########','#...B....#','#.##.##..#','#a......a#','###.##.###','<....F...#','#.##..##.#','#b......b#','#.##..##.#','#C......C#','#........#','##########']];
+          const PLACE=['Деревня','Тёмный лес','Пещера','Замок Тьмы'];
+          // имя, HP, атака, опыт, золото, вид, цвет
+          const FOES=[0,
+          [['Слизень',22,5,10,6,'slime','#6d6'],['Волк',34,8,16,10,'wolf','#999'],['Древень',110,12,70,50,'golem','#7a5230']],
+          [['Летучая мышь',42,10,22,14,'bat','#849'],['Скелет',60,14,32,20,'man','#ddd'],['Каменный голем',190,18,130,90,'golem','#778']],
+          [['Тёмный рыцарь',95,20,55,40,'man','#445'],['Ведьма',75,24,60,45,'man','#274'],['Повелитель Тьмы',400,28,0,0,'man','#101']]];
+          const WEAP=[['Дубина','Сокрушение'],['Кинжалы','Вихрь'],['Меч','Клинок света'],['Посох','Метеор']];
+          const $=i=>document.getElementById(i),g=$('c').getContext('2d'),rnd=n=>Math.random()*n|0;
+          let S,grid,mode='walk',foe,held,last=0,px,py,fx,armed,au;
+          const fresh=()=>({m:0,x:4,y:4,lv:1,xp:0,hp:70,max:70,mp:3,s:1,a:1,i:1,v:1,pts:3,w:2,up:0,gold:20,pot:2,cr:0,kills:0,quest:0,done:[]});
+          const save=()=>{try{localStorage.setItem('lira',JSON.stringify(S))}catch(e){}};
+          const key=(x,y)=>S.m+','+x+','+y;
+          function load(){grid=MAPS[S.m].map((r,y)=>[...r].map((t,x)=>S.done.includes(key(x,y))?'.':t));px=S.x*36;py=S.y*36;}
+          function say(t){$('msg').textContent=t;}
+          function beep(f){try{au=au||new AudioContext();const o=au.createOscillator(),v=au.createGain();o.frequency.value=f;o.type='square';v.gain.value=.04;o.connect(v);v.connect(au.destination);o.start();o.stop(au.currentTime+.08);}catch(e){}}
+          const B=(t,f)=>`<button onclick="${f}">${t}</button>`;
+          const H=(t,x,y)=>`<button onpointerdown="hold(${x},${y})">${t}</button>`;
+          function stats(){$('st').textContent=`${PLACE[S.m]} · Ур.${S.lv} ❤️${S.hp}/${S.max} 🔷${S.mp} 💰${S.gold} 💎${S.cr}/2`;}
+          function ui(m){
+            if(m){mode=m;held=null;}
+            let h='';
+            if(mode=='walk')h=B('👤 Герой'+(S.pts?' ❗':''),"ui('hero')")+H('▲',0,-1)+B('🧪 '+S.pot,'drink()')+'<br>'+H('◀',-1,0)+H('▼',0,1)+H('▶',1,0);
+            if(mode=='fight')h=B('⚔️ Удар',"turn('a')")+B('✨ '+WEAP[S.w][1],"turn('s')")+'<br>'+B('🧪 '+S.pot,"turn('h')")+B('🏃 Бежать',"turn('r')");
+            if(mode=='shop')h=B('🧪 Зелье: 15💰','buy(0)')+B('🔨 Заточка: '+(40+S.up*10)+'💰','buy(1)')+'<br>'+B('Выйти',"ui('walk')");
+            if(mode=='hero')h='Очки: '+S.pts+'<br>'+[['s','💪 Сила'],['a','🏃 Ловк.'],['i','🧠 Инт.'],['v','❤️ Жив.']].map(([k,n])=>B(n+' '+S[k],`add('${k}')`)).join('')+'<br>'+WEAP.map((w,n)=>B((n==S.w?'✅ ':'')+w[0],`equip(${n})`)).join('')+'<br>'+B('Назад',"ui('walk')")+B(armed?'Точно стереть?':'Новая игра','reset()');
+            if(mode=='end')h=B('Новая игра','armed=1;reset()');
+            $('ui').innerHTML=h;stats();
           }
-          function emo(e,x,y,size){
-            ctx.font=size+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
-            ctx.fillText(e,x,y);
-          }
-          function draw(msg){
-            if(msg!==undefined)$('msg').textContent=msg;
-            $('st').textContent=`Ур.${h.lv}  ❤️${h.hp}/${h.max}  🔥${h.mp}  🧪${h.pot}`;
-            $('pad').hidden=!!foe;$('fight').hidden=!foe;
-            if(foe){
-              ctx.fillStyle='#2b2145';ctx.fillRect(0,0,360,360);
-              emo('🧙',80,250,90);emo(foe.icon,270,130,110);
-              ctx.fillStyle='#fff';emo(foe.name+': '+foe.hp+' HP',270,40,22);
-              return;
+          function add(k){if(!S.pts)return;S.pts--;S[k]++;if(k=='v'){S.max+=12;S.hp+=12;}if(k=='i')S.mp++;save();ui();}
+          function equip(n){S.w=n;say(['Сила. Мощно, но бывают промахи.','Ловкость. Шанс двойного удара.','Сила и ловкость. Навык лечит.','Интеллект. Сильная магия.'][n]);save();ui();}
+          function reset(){if(!armed){armed=1;return ui();}armed=0;S=fresh();save();load();ui('walk');say('Лира, найди 2 кристалла и победи Повелителя Тьмы! Староста подскажет путь.');}
+          function drink(){if(!S.pot||S.hp>=S.max)return;S.pot--;S.hp=Math.min(S.max,S.hp+45);beep(700);save();ui();}
+          function buy(n){const c=n?40+S.up*10:15;if(S.gold<c)return say('Не хватает золота.');S.gold-=c;n?S.up+=3:S.pot++;beep(900);say(n?'Оружие стало острее!':'Куплено зелье.');save();ui();}
+          function hold(x,y){held=[x,y];step();last=performance.now();}
+          onpointerup=onpointercancel=()=>held=null;oncontextmenu=()=>false;
+          function step(){
+            const x=S.x+held[0],y=S.y+held[1],t=grid[y][x];
+            if('#H~'.includes(t))return;
+            if(t=='>'||t=='<'){
+              if(t=='>'&&S.m==2&&S.cr<2){held=null;return say('Врата замка закрыты. Нужны 2 кристалла.');}
+              S.m+=t=='>'?1:-1;S.x=t=='>'?1:8;S.y=y;load();save();say(PLACE[S.m]);return stats();
             }
-            for(let y=0;y<10;y++)for(let x=0;x<10;x++){
-              const t=map[y][x];
-              ctx.fillStyle=t=='#'?'#245c2a':'#c2a66b';
-              ctx.fillRect(x*36,y*36,36,36);
-              ctx.fillStyle='#000';
-              const i=t=='#'?'🌲':t=='C'?'🎁':FOES[t]&&FOES[t][0];
-              if(i)emo(i,x*36+18,y*36+19,26);
-            }
-            emo('🧙',h.x*36+18,h.y*36+19,28);
+            if('abB'.includes(t)){const f=FOES[S.m]['abB'.indexOf(t)];foe={f,hp:f[1],x,y,boss:t=='B'};say('Враг: '+f[0]+'!');return ui('fight');}
+            if(t=='E'){held=null;
+              if(S.kills>=8&&!S.quest){S.quest=1;S.gold+=80;S.pot+=2;save();stats();return say('Староста: ты одолела 8 чудищ! Держи 80 золота и 2 зелья.');}
+              return say(S.cr<2?'Староста: кристаллы у Древня в лесу и у Голема в пещере.'+(S.quest?'':'\nИ победи 8 чудищ: '+S.kills+'/8'):'Староста: врата замка за пещерой открыты. Удачи!');}
+            if(t=='S'){say('Торговка: чего желаешь?');return ui('shop');}
+            if(t=='F'){held=null;S.hp=S.max;S.mp=2+S.i;save();beep(600);stats();return say('Фонтан восстановил силы. Игра сохранена.');}
+            if(t=='C'){S.done.push(key(x,y));grid[y][x]='.';S.gold+=30;S.pot++;beep(1000);save();ui();return say('Сундук: +30 золота и зелье!');}
+            S.x=x;S.y=y;
           }
-          function go(dx,dy){
-            const x=h.x+dx,y=h.y+dy,t=map[y][x];
-            if(t=='#')return;
-            h.x=x;h.y=y;
-            let text='';
-            if(t=='C'){h.pot++;h.atk+=3;map[y][x]='.';text='Сундук! Зелье и меч острее.';}
-            else if(FOES[t]){
-              const [icon,name,hp,atk,xp]=FOES[t];
-              foe={icon,name,hp,atk,xp,x,y,boss:t=='D'};
-              text='На вас напал '+name+'!';
+          function turn(k){
+            if(mode!='fight')return;
+            let d=0,t='';
+            if(k=='r'){if(foe.boss&&rnd(2))t='Сбежать не вышло!';else{say('Ты сбежала.');return ui('walk');}}
+            if(k=='h'){if(!S.pot)return say('Зелий нет.');S.pot--;S.hp=Math.min(S.max,S.hp+45);t='Выпито зелье.';}
+            if(k=='a'||k=='s'){
+              const sk=k=='s';
+              if(sk){if(!S.mp)return say('Нет маны. Сходи к фонтану.');S.mp--;}
+              const {s,a,i,up,v}=S;
+              if(S.w==0)d=sk?(10+s*5+up)*2.2:rnd(4)?10+s*5+up:0;
+              if(S.w==1){const b=4+a*2+up;d=sk?b*3:b*(rnd(100)<50+a*4?2:1);}
+              if(S.w==2){d=8+s*2+a*2+up;if(sk){d*=1.6;S.hp=Math.min(S.max,S.hp+15+v*3);}}
+              if(S.w==3)d=sk?14+i*8+up:4+i+up;
+              d=d?(d|0)+rnd(5):0;foe.hp-=d;t=d?'Урон: '+d:'Промах!';
+              fx={t:d?'-'+d:'мимо',x:260,y:110,at:performance.now()};beep(d?220:100);
             }
-            draw(text);
+            if(foe.hp<=0)return win();
+            const hit=rnd(100)<Math.min(S.a*3,40)?0:Math.max(1,foe.f[2]+rnd(5)-(S.v>>1));
+            S.hp-=hit;say(t+'\n'+foe.f[0]+(hit?' бьёт: '+hit:' промахивается'));
+            if(S.hp<=0){S.hp=S.max;S.mp=2+S.i;S.m=0;S.x=4;S.y=3;S.gold>>=1;load();save();say('Ты пала в бою и очнулась в деревне. Половина золота потеряна.');return ui('walk');}
+            ui();
           }
-          const rnd=n=>Math.floor(Math.random()*n);
-          function turn(a){
-            let text;
-            if(a=='a'){const d=h.atk+rnd(6);foe.hp-=d;text='Удар: '+d;}
-            else if(a=='m'){
-              if(!h.mp)return draw('Мана кончилась');
-              h.mp--;const d=h.atk*2+rnd(8);foe.hp-=d;text='Огненный шар: '+d;
+          function win(){
+            const [n,,,xp,gold]=foe.f;
+            grid[foe.y][foe.x]='.';S.kills++;S.xp+=xp;S.gold+=gold;
+            let t=n+' повержен! +'+xp+' опыта, +'+gold+' золота';
+            while(S.xp>=S.lv*25){S.xp-=S.lv*25;S.lv++;S.pts+=3;S.max+=12;S.hp=S.max;S.mp=2+S.i;t+='\nНовый уровень! +3 очка';beep(1200);}
+            if(foe.boss){S.done.push(key(foe.x,foe.y));
+              if(S.m==3){save();say('Свет вернулся в мир. Лира победила! 🏆');return ui('end');}
+              S.cr++;t+='\nПолучен кристалл 💎';}
+            save();say(t);ui('walk');
+          }
+          const R=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+          const O=(x,y,a,b,c)=>{g.fillStyle=c;g.beginPath();g.ellipse(x,y,a,b,0,0,7);g.fill()};
+          const P=(c,...p)=>{g.fillStyle=c;g.beginPath();g.moveTo(p[0],p[1]);for(let n=2;n<p.length;n+=2)g.lineTo(p[n],p[n+1]);g.fill()};
+          function at(x,y,s,f){g.save();g.translate(x,y);g.scale(s,s);O(0,15,11,3,'#0005');f();g.restore();}
+          function person(body,hair,long,leg,w){
+            R(-6,8,4,7+leg,'#432');R(2,8,4,7-leg,'#432');
+            if(long)O(0,-4,10,13,hair);
+            P(body,0,-6,10,11,-10,11);
+            O(0,-8,7,7,'#fcd5b0');
+            g.fillStyle=hair;g.beginPath();g.arc(0,-9,8,3.14,0);g.fill();
+            R(-4,-8,2,3,'#223');R(2,-8,2,3,'#223');
+            if(w==0){R(9,-6,3,15,'#852');O(11,-10,7,9,'#a63');}
+            if(w==1){P('#dde',9,4,11,-7,13,4);P('#dde',-9,4,-11,-7,-13,4);}
+            if(w==2){R(10,-14,3,17,'#dde');R(7,2,9,2,'#fc3');}
+            if(w==3){R(10,-10,2,24,'#964');O(11,-13,4,4,'#4ef');}
+          }
+          function monster(f,t){
+            const [name,,,,,kind,c]=f,b=Math.sin(t/200)*2;
+            if(kind=='slime'){O(0,6,13,9+b,c);R(-6,3,3,4,'#000');R(3,3,3,4,'#000');}
+            if(kind=='wolf'){O(3,6,13,7,c);O(-8,-1,7,7,c);P(c,-14,-4,-12,-13,-8,-6);P(c,-7,-6,-3,-13,-2,-3);R(-11,-2,3,2,'#f22');R(-4,10,3,5,c);R(10,10,3,5,c);}
+            if(kind=='bat'){P(c,0,0,-18,-8+b*4,-8,7);P(c,0,0,18,-8+b*4,8,7);O(0,0,6,8,c);R(-3,-3,2,2,'#f33');R(2,-3,2,2,'#f33');}
+            if(kind=='golem'){R(-10,-9,20,21,c);R(-16,-5+b,6,15,c);R(10,-5-b,6,15,c);R(-7,-4,4,3,'#fd3');R(3,-4,4,3,'#fd3');R(-8,12,6,4,c);R(2,12,6,4,c);}
+            if(kind=='man'){person(c,name=='Ведьма'?'#e73':c,name=='Ведьма',b/2,name=='Тёмный рыцарь'?2:name=='Ведьма'?3:null);
+              if(name=='Ведьма')P('#213',-11,-13,11,-13,0,-27);
+              if(name=='Повелитель Тьмы'){P('#c22',-8,-12,-11,-23,-3,-15);P('#c22',8,-12,11,-23,3,-15);R(-4,-8,2,3,'#f00');R(2,-8,2,3,'#f00');}}
+          }
+          function tile(c,x,y,t){
+            const X=x*36,Y=y*36,m=S.m;
+            R(X,Y,36,36,['#6ab04c','#47853f','#6b6470','#4a3b57'][m]);
+            if((x*7+y*13)%4==0){R(X+8,Y+10,3,3,'#fff3');R(X+24,Y+25,3,3,'#0003');}
+            if(c=='#'){if(m<2){R(X+15,Y+22,6,12,'#642');O(X+18,Y+16,16,15,'#1f5c2c');O(X+13,Y+11,7,6,'#2f7a3c');}
+              else if(m==2){O(X+18,Y+20,18,16,'#3d3944');O(X+13,Y+14,7,5,'#57525f');}
+              else{R(X,Y,36,36,'#2b2233');for(let n=0;n<3;n++)R(X+(n%2?18:2),Y+n*12+1,16,9,'#54456a');}}
+            if(c=='H'){R(X+3,Y+15,30,21,'#d9b38c');P('#b5443a',X,Y+17,X+18,Y,X+36,Y+17);R(X+13,Y+21,10,9,'#5bd');}
+            if(c=='~'){R(X,Y,36,36,'#3495d0');R(X+6+Math.sin(t/400+x+y)*4,Y+16,18,2,'#bef');}
+            if(c=='C'){R(X+7,Y+12,22,17,'#94561f');R(X+7,Y+18,22,3,'#fc3');R(X+16,Y+18,5,6,'#ffe680');}
+            if(c=='F'){O(X+18,Y+24,16,10,'#bbc');O(X+18,Y+23,12,7,'#3bf');O(X+18,Y+12-Math.abs(Math.sin(t/250))*6,3,4,'#bff');}
+            if(c=='>')P('#ffe680',X+10,Y+8,X+30,Y+18,X+10,Y+28);
+            if(c=='<')P('#ffe680',X+26,Y+8,X+6,Y+18,X+26,Y+28);
+            if(c=='E')at(X+18,Y+18,1,()=>{person('#a0522d','#eee',0,0);R(-5,-4,10,9,'#eee');});
+            if(c=='S')at(X+18,Y+18,1,()=>person('#2288aa','#642',1,0));
+            if('abB'.includes(c))at(X+18,Y+18,c=='B'?1.1:.9,()=>monster(FOES[m]['abB'.indexOf(c)],t+x*99));
+          }
+          function frame(t){
+            if(held&&mode=='walk'&&t-last>170){step();last=t;}
+            if(mode=='fight'||mode=='end'){
+              R(0,0,360,432,['#345','#1d3b22','#2a2633','#24102e'][S.m]);R(0,310,360,122,'#0005');
+              at(90,290,4.5,()=>person('#8e44ad','#c0392b',1,0,S.w));
+              if(mode=='fight'){at(260,200,foe.boss?5:3.8,()=>monster(foe.f,t));
+                R(180,30,160,10,'#400');R(180,30,160*Math.max(0,foe.hp)/foe.f[1],10,'#e44');
+                g.fillStyle='#fff';g.font='18px sans-serif';g.textAlign='center';g.fillText(foe.f[0],260,22);
+                if(fx&&t-fx.at<600){g.font='bold 30px sans-serif';g.fillStyle='#ff6';g.fillText(fx.t,fx.x,fx.y-(t-fx.at)/15);}}
             }else{
-              if(!h.pot)return draw('Зелий нет');
-              h.pot--;h.hp=Math.min(h.max,h.hp+40);text='Вы выпили зелье';
+              grid.forEach((r,y)=>r.forEach((c,x)=>tile(c,x,y,t)));
+              px+=(S.x*36-px)*.3;py+=(S.y*36-py)*.3;
+              const moving=Math.abs(S.x*36-px)+Math.abs(S.y*36-py)>2;
+              at(px+18,py+18,1.05,()=>person('#8e44ad','#c0392b',1,moving?Math.sin(t/50)*3:0,S.w));
             }
-            if(foe.hp<=0){
-              map[foe.y][foe.x]='.';
-              h.xp+=foe.xp;text+='\nПобеда!';
-              while(h.xp>=h.lv*20){h.xp-=h.lv*20;h.lv++;h.max+=15;h.hp=h.max;h.mp=3;h.atk+=4;text+=' Новый уровень!';}
-              if(foe.boss){text='Дракон повержен, вы выиграли! 🏆\nНачинаем заново.';reset();}
-              foe=null;
-            }else{
-              const d=foe.atk+rnd(4);h.hp-=d;text+='\n'+foe.name+' бьёт: '+d;
-              if(h.hp<=0){reset();text='Вы погибли. Начинаем заново.';}
-            }
-            draw(text);
+            requestAnimationFrame(frame);
           }
-          reset();draw();
+          try{S=JSON.parse(localStorage.getItem('lira'))}catch(e){}
+          if(S){load();ui('walk');say('С возвращением, Лира!');}else{armed=1;S=fresh();reset();}
+          requestAnimationFrame(frame);
           </script>
           EOF
       - run: gradle assembleDebug
