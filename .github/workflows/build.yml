@@ -1,346 +1,109 @@
-name: build
+name: Build APK
 on: [push, workflow_dispatch]
+
 jobs:
-  apk:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17' }
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-        with: { gradle-version: '8.7' }
-      - name: files
+        with:
+          gradle-version: '8.7'
+      - name: Create game
         run: |
-          mkdir -p app/src/main/java/test/overlay app/src/main/aidl/test/overlay
+          mkdir -p app/src/main/java/com/example/game
+
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
           include ':app'
           EOF
-          echo 'android.useAndroidX=true' > gradle.properties
+
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' version '8.5.2' }
           android {
-            namespace 'test.overlay'
-            compileSdk 34
-            defaultConfig { applicationId 'test.overlay'; minSdk 30; targetSdk 34; versionCode 1; versionName '1' }
-            buildFeatures { aidl true }
-          }
-          dependencies {
-            implementation 'dev.rikka.shizuku:api:13.1.5'
-            implementation 'dev.rikka.shizuku:provider:13.1.5'
+              namespace 'com.example.game'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.game'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
           }
           EOF
+
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-            <application android:label="GFN Overlay">
-              <activity android:name=".MainActivity" android:exported="true">
+            <application android:label="Поймай шарик">
+              <activity android:name=".MainActivity" android:exported="true"
+                  android:screenOrientation="portrait"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
-              <provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku"
-                android:exported="true" android:multiprocess="false" android:enabled="true"
-                android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
             </application>
           </manifest>
           EOF
-          cat > app/src/main/aidl/test/overlay/IInput.aidl <<'EOF'
-          package test.overlay;
-          interface IInput {
-            void key(int action, int code);
-            boolean mouse(int buttons, int dx, int dy, int wheel);
-          }
-          EOF
-          cat > app/src/main/java/test/overlay/InputService.java <<'EOF'
-          package test.overlay;
-          import android.os.SystemClock;
-          import android.view.*;
 
-          public class InputService extends IInput.Stub {
-            void inject(InputEvent e) {
-              try {
-                Class<?> c;
-                try { c = Class.forName("android.hardware.input.InputManagerGlobal"); }
-                catch (ClassNotFoundException x) { c = Class.forName("android.hardware.input.InputManager"); }
-                Object m = c.getMethod("getInstance").invoke(null);
-                c.getMethod("injectInputEvent", InputEvent.class, int.class).invoke(m, e, 0);
-              } catch (Exception x) { android.util.Log.e("overlay", "inject", x); }
-            }
-            static int scan(int code) {
-              switch (code) {
-                case 51: return 17; case 29: return 30; case 47: return 31; case 32: return 32;
-                case 59: return 42; case 62: return 57; case 31: return 46; case 46: return 19;
-                case 33: return 18; case 34: return 33; case 61: return 15;
-                case 35: return 34; case 45: return 16; case 50: return 47; case 41: return 50; case 111: return 1; case 11: return 5;
-                  case 113: return 29; case 48: return 20;
-                  case 8: return 2; case 9: return 3; case 10: return 4;
-                default: return 0;
-              }
-            }
-            public void key(int action, int code) {
-              long t = SystemClock.uptimeMillis();
-              inject(new KeyEvent(t, t, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, scan(code), 0, InputDevice.SOURCE_KEYBOARD));
-            }
-            java.io.FileDescriptor fd;
-            static final int[] DESC = {5,1,9,2,161,1,9,1,161,0,5,9,25,1,41,3,21,0,37,1,149,3,117,1,129,2,149,1,117,5,129,1,
-              5,1,9,48,9,49,9,56,21,129,37,127,117,8,149,3,129,6,192,192};
-            void write(java.nio.ByteBuffer b) throws Exception { android.system.Os.write(fd, b.array(), 0, b.position()); }
-            java.nio.ByteBuffer buf(int n) { return java.nio.ByteBuffer.allocate(n).order(java.nio.ByteOrder.nativeOrder()); }
-            public synchronized boolean mouse(int buttons, int dx, int dy, int wheel) {
-              try {
-                if (fd == null) {
-                  fd = android.system.Os.open("/dev/uhid", android.system.OsConstants.O_RDWR, 0);
-                  java.nio.ByteBuffer c = buf(280 + DESC.length);
-                  c.putInt(11);
-                  c.put("Overlay Mouse".getBytes());
-                  c.position(260);
-                  c.putShort((short) DESC.length).putShort((short) 6).putInt(0x18d1).putInt(1).putInt(0).putInt(0);
-                  for (int d : DESC) c.put((byte) d);
-                  write(c);
-                  SystemClock.sleep(500);
-                }
-                java.nio.ByteBuffer r = buf(10);
-                r.putInt(12).putShort((short) 4).put((byte) buttons).put((byte) dx).put((byte) dy).put((byte) wheel);
-                write(r);
-                return true;
-              } catch (Exception x) { android.util.Log.e("overlay", "uhid", x); return false; }
-            }
-          }
-          EOF
-          cat > app/src/main/java/test/overlay/MainActivity.java <<'EOF'
-          package test.overlay;
+          cat > app/src/main/java/com/example/game/MainActivity.java <<'EOF'
+          package com.example.game;
+
           import android.app.Activity;
-          import android.content.*;
-          import android.content.pm.PackageManager;
-          import android.net.Uri;
-          import android.os.*;
-          import android.provider.Settings;
+          import android.content.Context;
+          import android.graphics.*;
+          import android.os.Bundle;
           import android.view.*;
-          import android.widget.*;
-          import rikka.shizuku.Shizuku;
 
           public class MainActivity extends Activity {
-            static IInput input; static boolean shown; float lx, ly;
-
-            protected void onCreate(Bundle b) {
-              super.onCreate(b);
-              Button start = new Button(this);
-              start.setText("ВКЛЮЧИТЬ ОВЕРЛЕЙ");
-              start.setOnClickListener(v -> start());
-              setContentView(start);
-            }
-
-            void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
-
-            void start() {
-              if (!Settings.canDrawOverlays(this)) {
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
-                return;
-              }
-              if (!Shizuku.pingBinder()) { toast("Сначала запустите Shizuku"); return; }
-              if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                Shizuku.requestPermission(1); toast("Разрешите и нажмите ещё раз"); return;
-              }
-              Shizuku.bindUserService(new Shizuku.UserServiceArgs(new ComponentName(this, InputService.class))
-                  .processNameSuffix("input").daemon(false), new ServiceConnection() {
-                public void onServiceConnected(ComponentName n, IBinder s) { input = IInput.Stub.asInterface(s); show(); }
-                public void onServiceDisconnected(ComponentName n) { input = null; }
-              });
-            }
-
-            void add(WindowManager wm, View v, int w, int h, int gravity, int x, int y) {
-              WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, h,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3);
-              p.gravity = gravity; p.x = x; p.y = y;
-              wm.addView(v, p);
-            }
-
-            WindowManager wm; boolean edit, shown2; java.util.List<View> all = new java.util.ArrayList<>();
-            java.util.Set<Integer> held = new java.util.HashSet<>(); Button auto; SharedPreferences sp;
-
-            void key(int code, boolean down) {
-              if (down == held.contains(code)) return;
-              if (down) held.add(code); else held.remove(code);
-              try { input.key(down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP, code); } catch (Exception x) {}
-            }
-            void release() {
-              for (int c : new java.util.ArrayList<>(held)) key(c, false);
-              if (auto != null) auto.setText("AUTO");
-              if (buttons != 0) { buttons = 0; mouse(0, 0, 0); }
-            }
-            int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
-
-              int buttons; boolean cursor, hidden; float ax, ay, sens;
-
-              void mouse(int dx, int dy, int wheel) { try { input.mouse(buttons, dx, dy, wheel); } catch (Exception x) {} }
-              void button(int bit, boolean down) { buttons = down ? buttons | bit : buttons & ~bit; mouse(0, 0, 0); }
-              void move(float dx, float dy) {
-                ax += dx * sens; ay += dy * sens;
-                int x = Math.max(-127, Math.min(127, (int) ax)), y = Math.max(-127, Math.min(127, (int) ay));
-                ax -= (int) ax; ay -= (int) ay;
-                if (x != 0 || y != 0) mouse(x, y, 0);
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  setContentView(new Game(this));
               }
 
-              void look(View view, int bit) {
-                final float[] p = new float[4];
-                final boolean[] m = new boolean[2];
-                Runnable longPress = () -> { if (!m[0]) { m[1] = true; button(1, true); view.performHapticFeedback(0); } };
-                view.setOnTouchListener((v, e) -> {
-                  if (edit && bit != 0) return drag(v, e);
-                  int a = e.getActionMasked();
-                  float x = e.getRawX(), y = e.getRawY();
-                  if (a == MotionEvent.ACTION_DOWN) {
-                    p[0] = p[2] = x; p[1] = p[3] = y; m[0] = m[1] = false;
-                    if (bit != 0) button(bit, true);
-                    else if (cursor) v.postDelayed(longPress, 400);
-                  } else if (a == MotionEvent.ACTION_MOVE) {
-                    if (Math.abs(x - p[2]) + Math.abs(y - p[3]) > dp(8)) m[0] = true;
-                    move(x - p[0], y - p[1]); p[0] = x; p[1] = y;
-                  } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
-                    v.removeCallbacks(longPress);
-                    if (bit != 0) button(bit, false);
-                    else if (m[1]) button(1, false);
-                    else if (cursor && !m[0] && a == MotionEvent.ACTION_UP) { button(1, true); v.postDelayed(() -> button(1, false), 60); }
+              static class Game extends View {
+                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  float x = -1, y;
+                  int score = 0;
+
+                  Game(Context c) { super(c); }
+
+                  void move() {
+                      float r = getWidth() / 10f;
+                      x = r + (float) Math.random() * (getWidth() - 2 * r);
+                      y = 3 * r + (float) Math.random() * (getHeight() - 4 * r);
                   }
-                  return true;
-                });
+
+                  protected void onDraw(Canvas c) {
+                      if (x < 0) move();
+                      c.drawColor(Color.rgb(20, 20, 40));
+                      p.setColor(Color.YELLOW);
+                      c.drawCircle(x, y, getWidth() / 10f, p);
+                      p.setColor(Color.WHITE);
+                      p.setTextSize(getWidth() / 12f);
+                      c.drawText("Счёт: " + score, 40, getWidth() / 6f, p);
+                  }
+
+                  public boolean onTouchEvent(MotionEvent e) {
+                      if (e.getAction() == MotionEvent.ACTION_DOWN
+                              && Math.hypot(e.getX() - x, e.getY() - y) < getWidth() / 8f) {
+                          score++;
+                          move();
+                          invalidate();
+                      }
+                      return true;
+                  }
               }
-
-            void show() {
-              if (shown) return;
-              shown = true; edit = false; all.clear();
-              wm = (WindowManager) getApplicationContext().getSystemService(WINDOW_SERVICE);
-              sp = getApplicationContext().getSharedPreferences("layout", 0);
-              int L = Gravity.BOTTOM | Gravity.LEFT, R = Gravity.BOTTOM | Gravity.RIGHT, T = Gravity.TOP | Gravity.LEFT, TR = Gravity.TOP | Gravity.RIGHT;
-
-            View pad = new View(getApplicationContext());
-            wm.addView(pad, new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, -3));
-            all.add(pad);
-            buttons = 0; cursor = false; hidden = false;
-            sens = sp.getFloat("sens", 0.6f);
-            look(pad, 0);
-            look(make("ОГОНЬ", 80, R, 30, 200), 1);
-            look(make("ПРИЦЕЛ", 62, R, 125, 180), 2);
-            hold("CTRL", 113, 50, L, 200, 150);
-            hold("T", 48, 44, T, 270, 10);
-            for (int w : new int[]{1, -1}) {
-              Button wheel = make(w > 0 ? "▲" : "▼", 44, TR, w > 0 ? 80 : 30, 100);
-              wheel.setOnTouchListener((v, e) -> {
-                if (edit) return drag(v, e);
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) mouse(0, 0, w);
-                return true;
-              });
-            }
-            Button mode = make("БОЙ", 56, T, 320, 10);
-            mode.setOnClickListener(v -> { release(); cursor = !cursor; mode.setText(cursor ? "КУРСОР" : "БОЙ"); });
-            Button speed = make("SENS", 44, T, 385, 10);
-            speed.setOnClickListener(v -> {
-              sens = sens >= 1.5f ? 0.2f : sens + 0.2f;
-              sp.edit().putFloat("sens", sens).apply();
-              toast("Чувствительность " + Math.round(sens * 10) / 10f);
-            });
-            Button eye = make("👁", 44, T, 440, 10);
-            eye.setOnClickListener(v -> {
-              release(); hidden = !hidden;
-              for (View x : all) if (x != eye) x.setVisibility(hidden ? View.GONE : View.VISIBLE);
-            });
-            try { if (!input.mouse(0, 0, 0, 0)) toast("Виртуальная мышь не создалась"); } catch (Exception x) {}
-              Button joy = make("✥", 150, L, 30, 20);
-              joy.setTextSize(30);
-              joy.setOnTouchListener((v, e) -> {
-                if (edit) return drag(v, e);
-                int a = e.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN && held.contains(51)) release();
-                boolean up = a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL;
-                float x = up ? 0 : e.getX() / v.getWidth() - 0.5f, y = up ? 0 : e.getY() / v.getHeight() - 0.5f;
-                key(51, y < -0.17f); key(47, y > 0.17f); key(29, x < -0.17f); key(32, x > 0.17f);
-                return true;
-              });
-
-              hold("SHIFT", 59, 60, L, 30, 180);
-              auto = make("AUTO", 56, L, 100, 180);
-              auto.setOnTouchListener((v, e) -> {
-                if (edit) return drag(v, e);
-                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                  if (held.contains(51)) release();
-                  else { key(59, true); key(51, true); auto.setText("STOP"); }
-                }
-                return true;
-              });
-              hold("SPACE", 62, 72, R, 20, 40);
-              hold("C", 31, 60, R, 100, 20);
-              hold("R", 46, 60, R, 100, 90);
-              hold("E", 33, 56, R, 20, 125);
-              hold("F", 34, 56, R, 170, 20);
-              hold("G", 35, 50, R, 170, 90);
-              hold("Q", 45, 50, L, 200, 90);
-              hold("V", 50, 50, L, 200, 30);
-              hold("1", 8, 44, TR, 180, 40);
-              hold("2", 9, 44, TR, 130, 40);
-              hold("3", 10, 44, TR, 80, 40);
-              hold("4", 11, 44, TR, 30, 40);
-              hold("TAB", 61, 44, T, 70, 10);
-              hold("M", 41, 44, T, 120, 10);
-              hold("ESC", 111, 44, T, 170, 10);
-
-              Button gear = make("⚙", 44, T, 220, 10);
-              gear.setOnClickListener(v -> { release(); edit = !edit; gear.setText(edit ? "OK" : "⚙"); });
-              Button close = make("X", 44, T, 10, 10);
-              close.setOnClickListener(v -> { release(); for (View x : all) wm.removeView(x); shown = false; });
-              toast("⚙ настройка: тяните кнопку, тап меняет размер");
-            }
-
-            Button make(String name, int size, int g, int x, int y) {
-              Button b = new Button(getApplicationContext());
-              b.setText(name); b.setTextSize(12); b.setPadding(0, 0, 0, 0); b.setTextColor(-1);
-              android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-              bg.setShape(1); bg.setColor(0x55000000); bg.setStroke(dp(1), 0x99ffffff);
-              b.setBackground(bg);
-              String id = name.equals("✥") ? "joy" : name;
-              int side = sp.getInt(id + "s", dp(size));
-              WindowManager.LayoutParams p = new WindowManager.LayoutParams(side, side,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, -3);
-              p.gravity = g; p.x = sp.getInt(id + "x", dp(x)); p.y = sp.getInt(id + "y", dp(y));
-              b.setTag(id);
-              wm.addView(b, p);
-              all.add(b);
-              return b;
-            }
-
-            void hold(String name, int code, int size, int g, int x, int y) {
-              make(name, size, g, x, y).setOnTouchListener((v, e) -> {
-                if (edit) return drag(v, e);
-                int a = e.getActionMasked();
-                if (a == MotionEvent.ACTION_DOWN) key(code, true);
-                if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) key(code, false);
-                return true;
-              });
-            }
-
-            float sx, sy; int ox, oy; boolean moved;
-            boolean drag(View v, MotionEvent e) {
-              WindowManager.LayoutParams p = (WindowManager.LayoutParams) v.getLayoutParams();
-              int a = e.getActionMasked();
-              if (a == MotionEvent.ACTION_DOWN) { sx = e.getRawX(); sy = e.getRawY(); ox = p.x; oy = p.y; moved = false; }
-              float dx = e.getRawX() - sx, dy = e.getRawY() - sy;
-              if (Math.abs(dx) + Math.abs(dy) > dp(8)) moved = true;
-              if (a == MotionEvent.ACTION_MOVE && moved) {
-                p.x = ox + (int) ((p.gravity & Gravity.RIGHT) == Gravity.RIGHT ? -dx : dx);
-                p.y = oy + (int) ((p.gravity & Gravity.BOTTOM) == Gravity.BOTTOM ? -dy : dy);
-                wm.updateViewLayout(v, p);
-              }
-              if (a == MotionEvent.ACTION_UP) {
-                if (!moved) { p.width = p.width > dp(170) ? dp(40) : p.width + dp(12); p.height = p.width; wm.updateViewLayout(v, p); }
-                String id = (String) v.getTag();
-                sp.edit().putInt(id + "x", p.x).putInt(id + "y", p.y).putInt(id + "s", p.width).apply();
-              }
-              return true;
-            }
           }
           EOF
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
-        with: { name: gfn-overlay, path: app/build/outputs/apk/debug/app-debug.apk }
+        with:
+          name: game-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
