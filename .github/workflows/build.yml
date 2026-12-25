@@ -39,7 +39,7 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <application android:label="Поймай шарик">
+            <application android:label="Охота на дракона">
               <activity android:name=".MainActivity" android:exported="true"
                   android:screenOrientation="portrait"
                   android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
@@ -52,55 +52,127 @@ jobs:
           </manifest>
           EOF
 
+          mkdir -p app/src/main/assets
+
           cat > app/src/main/java/com/example/game/MainActivity.java <<'EOF'
           package com.example.game;
 
           import android.app.Activity;
-          import android.content.Context;
-          import android.graphics.*;
           import android.os.Bundle;
-          import android.view.*;
+          import android.webkit.WebView;
 
           public class MainActivity extends Activity {
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
-                  setContentView(new Game(this));
-              }
-
-              static class Game extends View {
-                  Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-                  float x = -1, y;
-                  int score = 0;
-
-                  Game(Context c) { super(c); }
-
-                  void move() {
-                      float r = getWidth() / 10f;
-                      x = r + (float) Math.random() * (getWidth() - 2 * r);
-                      y = 3 * r + (float) Math.random() * (getHeight() - 4 * r);
-                  }
-
-                  protected void onDraw(Canvas c) {
-                      if (x < 0) move();
-                      c.drawColor(Color.rgb(20, 20, 40));
-                      p.setColor(Color.YELLOW);
-                      c.drawCircle(x, y, getWidth() / 10f, p);
-                      p.setColor(Color.WHITE);
-                      p.setTextSize(getWidth() / 12f);
-                      c.drawText("Счёт: " + score, 40, getWidth() / 6f, p);
-                  }
-
-                  public boolean onTouchEvent(MotionEvent e) {
-                      if (e.getAction() == MotionEvent.ACTION_DOWN
-                              && Math.hypot(e.getX() - x, e.getY() - y) < getWidth() / 8f) {
-                          score++;
-                          move();
-                          invalidate();
-                      }
-                      return true;
-                  }
+                  WebView w = new WebView(this);
+                  w.getSettings().setJavaScriptEnabled(true);
+                  w.loadUrl("file:///android_asset/index.html");
+                  setContentView(w);
               }
           }
+          EOF
+
+          cat > app/src/main/assets/index.html <<'EOF'
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+          <style>
+          body{margin:0;background:#111;color:#fff;font:18px sans-serif;text-align:center}
+          canvas{width:100%;max-width:480px}
+          button{font-size:22px;margin:4px;padding:14px;min-width:90px}
+          #msg{min-height:70px;white-space:pre-line}
+          </style>
+          <div id="st"></div>
+          <canvas id="c" width="360" height="360"></canvas>
+          <div id="msg">Найдите и победите дракона!</div>
+          <div id="pad">
+          <div><button onclick="go(0,-1)">▲</button></div>
+          <button onclick="go(-1,0)">◀</button><button onclick="go(0,1)">▼</button><button onclick="go(1,0)">▶</button>
+          </div>
+          <div id="fight" hidden>
+          <button onclick="turn('a')">⚔️ Удар</button><button onclick="turn('m')">🔥 Огонь</button><button onclick="turn('h')">🧪 Зелье</button>
+          </div>
+          <script>
+          const MAP=['##########',
+                     '#...s...C#',
+                     '#.##..##.#',
+                     '#.C#..g..#',
+                     '#..#.###.#',
+                     '#s...#C..#',
+                     '###.g#.###',
+                     '#...##.o.#',
+                     '#.o....#D#',
+                     '##########'];
+          const FOES={s:['🟢','Слизень',20,5,10],g:['👺','Гоблин',35,8,20],o:['👹','Орк',60,12,35],D:['🐉','Дракон',140,18,100]};
+          const ctx=document.getElementById('c').getContext('2d');
+          const $=id=>document.getElementById(id);
+          let map,h,foe;
+          function reset(){
+            map=MAP.map(r=>r.split(''));
+            h={x:1,y:1,lv:1,xp:0,hp:60,max:60,mp:3,pot:2,atk:10};
+            foe=null;
+          }
+          function emo(e,x,y,size){
+            ctx.font=size+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+            ctx.fillText(e,x,y);
+          }
+          function draw(msg){
+            if(msg!==undefined)$('msg').textContent=msg;
+            $('st').textContent=`Ур.${h.lv}  ❤️${h.hp}/${h.max}  🔥${h.mp}  🧪${h.pot}`;
+            $('pad').hidden=!!foe;$('fight').hidden=!foe;
+            if(foe){
+              ctx.fillStyle='#2b2145';ctx.fillRect(0,0,360,360);
+              emo('🧙',80,250,90);emo(foe.icon,270,130,110);
+              ctx.fillStyle='#fff';emo(foe.name+': '+foe.hp+' HP',270,40,22);
+              return;
+            }
+            for(let y=0;y<10;y++)for(let x=0;x<10;x++){
+              const t=map[y][x];
+              ctx.fillStyle=t=='#'?'#245c2a':'#c2a66b';
+              ctx.fillRect(x*36,y*36,36,36);
+              ctx.fillStyle='#000';
+              const i=t=='#'?'🌲':t=='C'?'🎁':FOES[t]&&FOES[t][0];
+              if(i)emo(i,x*36+18,y*36+19,26);
+            }
+            emo('🧙',h.x*36+18,h.y*36+19,28);
+          }
+          function go(dx,dy){
+            const x=h.x+dx,y=h.y+dy,t=map[y][x];
+            if(t=='#')return;
+            h.x=x;h.y=y;
+            let text='';
+            if(t=='C'){h.pot++;h.atk+=3;map[y][x]='.';text='Сундук! Зелье и меч острее.';}
+            else if(FOES[t]){
+              const [icon,name,hp,atk,xp]=FOES[t];
+              foe={icon,name,hp,atk,xp,x,y,boss:t=='D'};
+              text='На вас напал '+name+'!';
+            }
+            draw(text);
+          }
+          const rnd=n=>Math.floor(Math.random()*n);
+          function turn(a){
+            let text;
+            if(a=='a'){const d=h.atk+rnd(6);foe.hp-=d;text='Удар: '+d;}
+            else if(a=='m'){
+              if(!h.mp)return draw('Мана кончилась');
+              h.mp--;const d=h.atk*2+rnd(8);foe.hp-=d;text='Огненный шар: '+d;
+            }else{
+              if(!h.pot)return draw('Зелий нет');
+              h.pot--;h.hp=Math.min(h.max,h.hp+40);text='Вы выпили зелье';
+            }
+            if(foe.hp<=0){
+              map[foe.y][foe.x]='.';
+              h.xp+=foe.xp;text+='\nПобеда!';
+              while(h.xp>=h.lv*20){h.xp-=h.lv*20;h.lv++;h.max+=15;h.hp=h.max;h.mp=3;h.atk+=4;text+=' Новый уровень!';}
+              if(foe.boss){text='Дракон повержен, вы выиграли! 🏆\nНачинаем заново.';reset();}
+              foe=null;
+            }else{
+              const d=foe.atk+rnd(4);h.hp-=d;text+='\n'+foe.name+' бьёт: '+d;
+              if(h.hp<=0){reset();text='Вы погибли. Начинаем заново.';}
+            }
+            draw(text);
+          }
+          reset();draw();
+          </script>
           EOF
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
