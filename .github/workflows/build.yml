@@ -50,7 +50,7 @@ jobs:
           package test.overlay;
           interface IInput {
             void key(int action, int code);
-            void mouse(float x, float y, float dx, float dy);
+            boolean mouse(int buttons, int dx, int dy, int wheel);
           }
           EOF
           cat > app/src/main/java/test/overlay/InputService.java <<'EOF'
@@ -74,6 +74,7 @@ jobs:
                 case 59: return 42; case 62: return 57; case 31: return 46; case 46: return 19;
                 case 33: return 18; case 34: return 33; case 61: return 15;
                 case 35: return 34; case 45: return 16; case 50: return 47; case 41: return 50; case 111: return 1; case 11: return 5;
+                  case 113: return 29; case 48: return 20;
                   case 8: return 2; case 9: return 3; case 10: return 4;
                 default: return 0;
               }
@@ -82,17 +83,29 @@ jobs:
               long t = SystemClock.uptimeMillis();
               inject(new KeyEvent(t, t, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, scan(code), 0, InputDevice.SOURCE_KEYBOARD));
             }
-            public void mouse(float x, float y, float dx, float dy) {
-              long t = SystemClock.uptimeMillis();
-              MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
-              p.toolType = MotionEvent.TOOL_TYPE_MOUSE;
-              MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
-              c.x = x; c.y = y;
-              c.setAxisValue(MotionEvent.AXIS_RELATIVE_X, dx);
-              c.setAxisValue(MotionEvent.AXIS_RELATIVE_Y, dy);
-              inject(MotionEvent.obtain(t, t, MotionEvent.ACTION_HOVER_MOVE, 1,
-                new MotionEvent.PointerProperties[]{p}, new MotionEvent.PointerCoords[]{c},
-                0, 0, 1, 1, 0, 0, InputDevice.SOURCE_MOUSE, 0));
+            java.io.FileDescriptor fd;
+            static final int[] DESC = {5,1,9,2,161,1,9,1,161,0,5,9,25,1,41,3,21,0,37,1,149,3,117,1,129,2,149,1,117,5,129,1,
+              5,1,9,48,9,49,9,56,21,129,37,127,117,8,149,3,129,6,192,192};
+            void write(java.nio.ByteBuffer b) throws Exception { android.system.Os.write(fd, b.array(), 0, b.position()); }
+            java.nio.ByteBuffer buf(int n) { return java.nio.ByteBuffer.allocate(n).order(java.nio.ByteOrder.nativeOrder()); }
+            public synchronized boolean mouse(int buttons, int dx, int dy, int wheel) {
+              try {
+                if (fd == null) {
+                  fd = android.system.Os.open("/dev/uhid", android.system.OsConstants.O_RDWR, 0);
+                  java.nio.ByteBuffer c = buf(280 + DESC.length);
+                  c.putInt(11);
+                  c.put("Overlay Mouse".getBytes());
+                  c.position(260);
+                  c.putShort((short) DESC.length).putShort((short) 6).putInt(0x18d1).putInt(1).putInt(0).putInt(0);
+                  for (int d : DESC) c.put((byte) d);
+                  write(c);
+                  SystemClock.sleep(500);
+                }
+                java.nio.ByteBuffer r = buf(10);
+                r.putInt(12).putShort((short) 4).put((byte) buttons).put((byte) dx).put((byte) dy).put((byte) wheel);
+                write(r);
+                return true;
+              } catch (Exception x) { android.util.Log.e("overlay", "uhid", x); return false; }
             }
           }
           EOF
@@ -155,8 +168,45 @@ jobs:
             void release() {
               for (int c : new java.util.ArrayList<>(held)) key(c, false);
               if (auto != null) auto.setText("AUTO");
+              if (buttons != 0) { buttons = 0; mouse(0, 0, 0); }
             }
             int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+              int buttons; boolean cursor, hidden; float ax, ay, sens;
+
+              void mouse(int dx, int dy, int wheel) { try { input.mouse(buttons, dx, dy, wheel); } catch (Exception x) {} }
+              void button(int bit, boolean down) { buttons = down ? buttons | bit : buttons & ~bit; mouse(0, 0, 0); }
+              void move(float dx, float dy) {
+                ax += dx * sens; ay += dy * sens;
+                int x = Math.max(-127, Math.min(127, (int) ax)), y = Math.max(-127, Math.min(127, (int) ay));
+                ax -= (int) ax; ay -= (int) ay;
+                if (x != 0 || y != 0) mouse(x, y, 0);
+              }
+
+              void look(View view, int bit) {
+                final float[] p = new float[4];
+                final boolean[] m = new boolean[2];
+                Runnable longPress = () -> { if (!m[0]) { m[1] = true; button(1, true); view.performHapticFeedback(0); } };
+                view.setOnTouchListener((v, e) -> {
+                  if (edit && bit != 0) return drag(v, e);
+                  int a = e.getActionMasked();
+                  float x = e.getRawX(), y = e.getRawY();
+                  if (a == MotionEvent.ACTION_DOWN) {
+                    p[0] = p[2] = x; p[1] = p[3] = y; m[0] = m[1] = false;
+                    if (bit != 0) button(bit, true);
+                    else if (cursor) v.postDelayed(longPress, 400);
+                  } else if (a == MotionEvent.ACTION_MOVE) {
+                    if (Math.abs(x - p[2]) + Math.abs(y - p[3]) > dp(8)) m[0] = true;
+                    move(x - p[0], y - p[1]); p[0] = x; p[1] = y;
+                  } else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) {
+                    v.removeCallbacks(longPress);
+                    if (bit != 0) button(bit, false);
+                    else if (m[1]) button(1, false);
+                    else if (cursor && !m[0] && a == MotionEvent.ACTION_UP) { button(1, true); v.postDelayed(() -> button(1, false), 60); }
+                  }
+                  return true;
+                });
+              }
 
             void show() {
               if (shown) return;
@@ -165,6 +215,39 @@ jobs:
               sp = getApplicationContext().getSharedPreferences("layout", 0);
               int L = Gravity.BOTTOM | Gravity.LEFT, R = Gravity.BOTTOM | Gravity.RIGHT, T = Gravity.TOP | Gravity.LEFT, TR = Gravity.TOP | Gravity.RIGHT;
 
+            View pad = new View(getApplicationContext());
+            wm.addView(pad, new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+              WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, -3));
+            all.add(pad);
+            buttons = 0; cursor = false; hidden = false;
+            sens = sp.getFloat("sens", 0.6f);
+            look(pad, 0);
+            look(make("ОГОНЬ", 80, R, 30, 200), 1);
+            look(make("ПРИЦЕЛ", 62, R, 125, 180), 2);
+            hold("CTRL", 113, 50, L, 200, 150);
+            hold("T", 48, 44, T, 270, 10);
+            for (int w : new int[]{1, -1}) {
+              Button wheel = make(w > 0 ? "▲" : "▼", 44, TR, w > 0 ? 80 : 30, 100);
+              wheel.setOnTouchListener((v, e) -> {
+                if (edit) return drag(v, e);
+                if (e.getActionMasked() == MotionEvent.ACTION_DOWN) mouse(0, 0, w);
+                return true;
+              });
+            }
+            Button mode = make("БОЙ", 56, T, 320, 10);
+            mode.setOnClickListener(v -> { release(); cursor = !cursor; mode.setText(cursor ? "КУРСОР" : "БОЙ"); });
+            Button speed = make("SENS", 44, T, 385, 10);
+            speed.setOnClickListener(v -> {
+              sens = sens >= 1.5f ? 0.2f : sens + 0.2f;
+              sp.edit().putFloat("sens", sens).apply();
+              toast("Чувствительность " + Math.round(sens * 10) / 10f);
+            });
+            Button eye = make("👁", 44, T, 440, 10);
+            eye.setOnClickListener(v -> {
+              release(); hidden = !hidden;
+              for (View x : all) if (x != eye) x.setVisibility(hidden ? View.GONE : View.VISIBLE);
+            });
+            try { if (!input.mouse(0, 0, 0, 0)) toast("Виртуальная мышь не создалась"); } catch (Exception x) {}
               Button joy = make("✥", 150, L, 30, 20);
               joy.setTextSize(30);
               joy.setOnTouchListener((v, e) -> {
